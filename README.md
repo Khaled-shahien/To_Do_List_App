@@ -57,6 +57,10 @@ Tasks are stored in memory and are not restored after the app restarts. The
 project intentionally has no account system, cloud sync, notifications, or
 store release.
 
+## License
+
+Released under the [MIT License](LICENSE).
+
 ## Maintainer
 
 Built and maintained by [Khaled Shahien](https://github.com/Khaled-shahien).
