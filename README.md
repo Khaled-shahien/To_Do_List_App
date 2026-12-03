@@ -6,11 +6,11 @@ task entities, responsive UI, and widget-level interaction testing.
 
 ## Screenshots
 
-<p align="center">
-  <img src="screenshot/Screenshot_1.png" width="30%" alt="Empty to-do list">
-  <img src="screenshot/Screenshot_2.png" width="30%" alt="Creating a task">
-  <img src="screenshot/Screenshot_3.png" width="30%" alt="Completed task">
-</p>
+Captured from the running app on Android.
+
+| Empty list | New task | Completed task |
+|:---:|:---:|:---:|
+| <img src="docs/screenshots/01-empty-list.png" width="200" alt="Empty to-do list"> | <img src="docs/screenshots/02-new-task.png" width="200" alt="Creating a task"> | <img src="docs/screenshots/03-completed-task.png" width="200" alt="Completed task"> |
 
 ## Features
 
