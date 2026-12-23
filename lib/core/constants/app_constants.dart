@@ -1,20 +1,14 @@
 class AppConstants {
-  // App Name
+  const AppConstants._();
+
   static const String appName = 'To-Do List';
 
-  // API Endpoints (if needed in the future)
-  static const String baseUrl = '';
-
-  // Storage Keys
+  /// Storage key of the saved task list.
   static const String todoListKey = 'todo_list';
 
-  // UI Constants
-  static const double defaultPadding = 16.0;
-  static const double defaultMargin = 16.0;
-  static const double borderRadius = 16.0;
-  static const double cardElevation = 2.0;
+  static const int maxTaskLength = 200;
+  static const double borderRadius = 16;
 
-  // Colors
-  static const String primaryColorHex = '#6366F1'; // Indigo
-  static const String secondaryColorHex = '#8B5CF6'; // Violet
+  /// Content stays readable on tablets and in landscape.
+  static const double maxContentWidth = 640;
 }
