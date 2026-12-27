@@ -19,9 +19,14 @@ void main() {
   });
 
   test('tomorrow is right at the end of a month and a year', () {
-    expect(nextDay(DateTime(2026, 12, 31)), DateTime(2027));
-    expect(nextDay(DateTime(2028, 2, 28)), DateTime(2028, 2, 29));
+    expect(nextDay(DateTime.utc(2026, 12, 31)), DateTime.utc(2027));
+    expect(nextDay(DateTime.utc(2028, 2, 28)), DateTime.utc(2028, 2, 29));
+  });
+
+  test('a day does not depend on the time zone of the device', () {
     expect(dayOf(DateTime(2026, 12, 27, 23, 59)), today);
+    expect(dayOf(DateTime(2026, 12, 27)), today);
+    expect(today.isUtc, isTrue);
   });
 
   test('the earliest day first, then the order of adding', () {

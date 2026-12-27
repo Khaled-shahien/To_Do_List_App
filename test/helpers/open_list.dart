@@ -6,8 +6,12 @@ import 'package:to_do_list_app/features/todo/domain/repositories/todo_repository
 import 'package:to_do_list_app/main.dart';
 
 /// A Sunday.
-final today = DateTime(2026, 12, 27);
-DateTime inDays(int days) => DateTime(2026, 12, 27 + days);
+final today = DateTime.utc(2026, 12, 27);
+DateTime inDays(int days) => DateTime.utc(2026, 12, 27 + days);
+
+/// The time on the phone at [hour] o'clock, [days] days from today.
+DateTime timeIn(int days, {int hour = 0}) =>
+    DateTime(2026, 12, 27 + days, hour);
 
 class FakeRepository implements TodoRepository {
   FakeRepository([this.items = const []]);
@@ -16,12 +20,16 @@ class FakeRepository implements TodoRepository {
   bool failLoad = false;
   bool failSave = false;
 
+  /// How long each save takes, the first one first.
+  List<Duration> delays = [];
+
   @override
   Future<List<ToDoItem>> load() async =>
       failLoad ? throw StateError('unreadable') : items;
 
   @override
   Future<void> save(List<ToDoItem> items) async {
+    if (delays.isNotEmpty) await Future<void>.delayed(delays.removeAt(0));
     if (failSave) throw StateError('disk full');
     this.items = items;
   }
@@ -35,7 +43,7 @@ class App {
   final FakeRepository repository;
 
   /// The time on the phone. It moves only when a test moves it.
-  DateTime now = today.add(const Duration(hours: 9));
+  DateTime now = timeIn(0, hour: 9);
 
   List<String> get saved => [for (final item in repository.items) item.title];
 

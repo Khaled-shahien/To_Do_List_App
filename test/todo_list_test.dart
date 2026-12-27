@@ -101,6 +101,25 @@ void main() {
       expect(find.text('200 of 200 characters'), findsOneWidget);
     });
 
+    testWidgets('a double tap on Save does not open a new task', (
+      tester,
+    ) async {
+      final app = await App.open(tester, items: [_milk]);
+      await app.tap(find.text('Buy milk'));
+      final save = tester.getCenter(find.text('Save'));
+      // In the test the button of the page is a little higher.
+      final add = tester.getCenter(find.text('Add task'));
+      await tester.tapAt(save);
+      await tester.pump(const Duration(milliseconds: 80));
+      await tester.tapAt(add);
+      await tester.pumpAndSettle();
+      expect(find.byType(TaskSheet), findsNothing);
+      // Once the sheet is gone, the button works again.
+      await tester.tapAt(add);
+      await tester.pumpAndSettle();
+      expect(find.text('New task'), findsOneWidget);
+    });
+
     testWidgets('asks before it throws away what was typed', (tester) async {
       final app = await App.open(tester);
       await app.tap(find.text('Add task'));
@@ -181,7 +200,7 @@ void main() {
       final app = await App.open(tester, items: [_shop, _gym]);
       app.expectInOrder(['Today', 'Go shopping', 'Tomorrow', 'Gym']);
 
-      app.now = inDays(1).add(const Duration(seconds: 1));
+      app.now = timeIn(1).add(const Duration(seconds: 1));
       await tester.pump(const Duration(hours: 15));
       app.expectInOrder([
         'Overdue',
@@ -192,7 +211,7 @@ void main() {
       ]);
       expect(find.text('Monday, December 28, 2026'), findsOneWidget);
       // And the night after that.
-      app.now = inDays(2);
+      app.now = timeIn(2);
       await tester.pump(const Duration(hours: 24));
       expect(find.text('Tuesday, December 29, 2026'), findsOneWidget);
     });
@@ -201,7 +220,7 @@ void main() {
       tester,
     ) async {
       final app = await App.open(tester, items: [_shop]);
-      app.now = inDays(1).add(const Duration(hours: 8));
+      app.now = timeIn(1, hour: 8);
       tester.binding
         ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
         ..handleAppLifecycleStateChanged(AppLifecycleState.hidden)
@@ -209,6 +228,18 @@ void main() {
         ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pump();
       expect(find.text('Overdue'), findsOneWidget);
+    });
+
+    testWidgets('today is today in a sheet that stayed open', (tester) async {
+      final app = await App.open(tester);
+      await app.tap(find.text('Add task'));
+      app.now = timeIn(1).add(const Duration(seconds: 1));
+      await tester.pump(const Duration(hours: 15));
+      await tester.pumpAndSettle();
+      await app.tap(find.text('Today'));
+      await app.type('Buy milk');
+      await app.tap(find.text('Add'));
+      expect(app.repository.items.single.due, inDays(1));
     });
   });
 
@@ -263,6 +294,18 @@ void main() {
 
       await app.tap(find.text('Undo'));
       expect(app.repository.items, [_call, _milk, old]);
+    });
+
+    testWidgets('clear leaves a task that was just opened again', (
+      tester,
+    ) async {
+      const done = ToDoItem(id: '9', title: 'Call Omar', isCompleted: true);
+      final app = await App.open(tester, items: [_call, done]);
+      await tester.tap(app.circle('Call Sara'));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.text('Clear'));
+      await tester.pumpAndSettle(const Duration(seconds: 1));
+      expect(app.saved, ['Call Sara']);
     });
   });
 
@@ -346,6 +389,22 @@ void main() {
       expect(app.repository.items, [_milk, _read, _shop]);
     });
 
+    testWidgets('three in a hurry leave one message', (tester) async {
+      final app = await App.open(tester, items: [_milk, _read, _shop]);
+      for (final item in [_milk, _read, _shop]) {
+        tester
+            .widgetList<TaskTile>(find.byType(TaskTile))
+            .firstWhere((tile) => tile.item == item)
+            .onDelete();
+        await tester.pump(const Duration(milliseconds: 60));
+      }
+      await tester.pumpAndSettle();
+      expect(find.text('3 tasks deleted'), findsOneWidget);
+      await app.tap(find.text('Undo'));
+      expect(app.repository.items, [_milk, _read, _shop]);
+      expect(find.byType(SnackBar), findsNothing);
+    });
+
     testWidgets('undo leaves alone what was deleted before', (tester) async {
       final app = await App.open(tester, items: [_milk, _read]);
       await tester.drag(find.text('Buy milk'), const Offset(600, 0));
@@ -387,6 +446,49 @@ void main() {
       app.repository.failSave = false;
       await app.tap(find.text('Try again'));
       expect(app.repository.items.single.isCompleted, isTrue);
+      expect(find.byType(SnackBar), findsNothing);
+    });
+
+    testWidgets('the error waits behind an open sheet', (tester) async {
+      final app = await App.open(tester);
+      app.repository.failSave = true;
+      await app.tap(find.text('Add task'));
+      await app.type('Buy milk');
+      await app.tap(find.text('Add'));
+      await tester.pump(const Duration(minutes: 1));
+      await app.back();
+      expect(
+        find.text('Your last change could not be saved.').hitTestable(),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('undo is still there after an error', (tester) async {
+      final app = await App.open(tester, items: [_milk, _read]);
+      app.repository.failSave = true;
+      await app.tap(find.text('Buy milk'));
+      await app.tap(find.byTooltip('Delete task'));
+      expect(find.text('Undo'), findsNothing);
+
+      app.repository.failSave = false;
+      await app.tap(find.text('Try again'));
+      expect(app.repository.items, [_read]);
+      await app.tap(find.text('Undo'));
+      expect(app.repository.items, [_milk, _read]);
+    });
+
+    testWidgets('a slow save never lands after a newer one', (tester) async {
+      final app = await App.open(tester, items: [_milk, _read]);
+      app.repository.delays = [const Duration(seconds: 3), Duration.zero];
+      await tester.tap(app.circle('Buy milk'));
+      await tester.pump();
+      await tester.tap(app.circle('Read a book'));
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      expect(
+        [for (final item in app.repository.items) item.isCompleted],
+        [true, true],
+      );
     });
   });
 

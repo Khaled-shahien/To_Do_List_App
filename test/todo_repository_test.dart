@@ -9,19 +9,29 @@ void main() {
   const repository = TodoRepositoryImpl();
   void stored(String list) =>
       SharedPreferences.setMockInitialValues({'todo_list': list});
-  Future<Object?> written() async => jsonDecode(
-    (await SharedPreferences.getInstance()).getString('todo_list')!,
-  );
+
+  /// The app is closed: only what is on the device is left.
+  void restart() => SharedPreferences.resetStatic();
+  Future<Object?> written() async {
+    restart();
+    final preferences = await SharedPreferences.getInstance();
+    return jsonDecode(preferences.getString('todo_list')!);
+  }
 
   const milk = ToDoItem(id: '1', title: 'Buy milk');
   const call = ToDoItem(id: '2', title: 'Call Sara', isCompleted: true);
-  final rent = ToDoItem(id: '3', title: 'Pay rent', due: DateTime(2027, 1, 3));
+  final rent = ToDoItem(
+    id: '3',
+    title: 'Pay rent',
+    due: DateTime.utc(2027, 1, 3),
+  );
 
   test('tasks survive a restart', () async {
     SharedPreferences.setMockInitialValues({});
     expect(await repository.load(), isEmpty);
 
     await repository.save([milk, call, rent]);
+    restart();
     expect(await const TodoRepositoryImpl().load(), [milk, call, rent]);
   });
 

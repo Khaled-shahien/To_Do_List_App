@@ -15,6 +15,10 @@ void main() {
         File('android/app/src/main/res/$folder/colors.xml').readAsStringSync(),
         contains('<color name="launch_background">$colour</color>'),
       );
+      expect(
+        File('android/app/src/main/res/$folder/styles.xml').readAsStringSync(),
+        contains('windowBackground">@color/launch_background<'),
+      );
     }
   });
 }

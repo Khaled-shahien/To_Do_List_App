@@ -20,11 +20,14 @@ enum DueGroup {
   }
 }
 
-/// Midnight of the day that [time] is in.
-DateTime dayOf(DateTime time) => DateTime(time.year, time.month, time.day);
+/// The day that [time] is in on this device.
+///
+/// A day is always midnight UTC, so that it stays the same day when the device
+/// moves to another time zone.
+DateTime dayOf(DateTime time) => DateTime.utc(time.year, time.month, time.day);
 
-/// Not 24 hours later: some days are shorter or longer than that.
-DateTime nextDay(DateTime day) => DateTime(day.year, day.month, day.day + 1);
+DateTime nextDay(DateTime day) =>
+    DateTime.utc(day.year, day.month, day.day + 1);
 
 /// The tasks of each group that has any. The earliest day comes first, and
 /// tasks of the same day keep the order they were added in.

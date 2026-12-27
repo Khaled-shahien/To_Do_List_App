@@ -11,7 +11,7 @@ class ToDoItem {
   final String title;
   final bool isCompleted;
 
-  /// The day the task is due, at midnight, or `null` when it has no date.
+  /// The day the task is due, see `dayOf`, or `null` when it has no date.
   final DateTime? due;
 
   ToDoItem toggled() =>

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:to_do_list_app/core/constants/app_constants.dart';
@@ -18,23 +19,39 @@ class TaskSheet extends StatefulWidget {
     required this.onSave,
     this.item,
     this.onDelete,
+    this.onGone,
   });
 
+  /// Completes when the sheet has left the screen.
   static Future<void> show(
     BuildContext context, {
-    required DateTime today,
+    required ValueListenable<DateTime> today,
     required SaveTask onSave,
     ToDoItem? item,
     VoidCallback? onDelete,
-  }) => showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
-    // A drag would close it without asking about what was typed.
-    enableDrag: false,
-    builder: (_) =>
-        TaskSheet(today: today, onSave: onSave, item: item, onDelete: onDelete),
-  );
+  }) {
+    final gone = Completer<void>();
+    unawaited(
+      showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
+        // A drag would close it without asking about what was typed.
+        enableDrag: false,
+        builder: (_) => ValueListenableBuilder(
+          valueListenable: today,
+          builder: (_, today, _) => TaskSheet(
+            today: today,
+            onSave: onSave,
+            item: item,
+            onDelete: onDelete,
+            onGone: gone.complete,
+          ),
+        ),
+      ),
+    );
+    return gone.future;
+  }
 
   final DateTime today;
   final SaveTask onSave;
@@ -42,6 +59,7 @@ class TaskSheet extends StatefulWidget {
   /// The task to edit, or `null` for new ones.
   final ToDoItem? item;
   final VoidCallback? onDelete;
+  final VoidCallback? onGone;
 
   @override
   State<TaskSheet> createState() => _TaskSheetState();
@@ -68,6 +86,7 @@ class _TaskSheetState extends State<TaskSheet> {
 
   @override
   void dispose() {
+    widget.onGone?.call();
     _controller.dispose();
     super.dispose();
   }

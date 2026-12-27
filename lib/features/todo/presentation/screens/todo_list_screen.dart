@@ -31,7 +31,8 @@ class _ToDoListScreenState extends State<ToDoListScreen> {
   bool _loadFailed = false;
   Future<void> _lastSave = Future.value();
 
-  late DateTime _today = dayOf(widget.now());
+  /// Also moves on in a sheet that is open.
+  late final _today = ValueNotifier(dayOf(widget.now()));
   late final AppLifecycleListener _lifecycle;
   Timer? _midnight;
 
@@ -41,7 +42,13 @@ class _ToDoListScreenState extends State<ToDoListScreen> {
 
   /// What the message on screen can bring back, with the place it had.
   final List<(int, ToDoItem)> _deleted = [];
-  Object? _undoMessage;
+
+  /// The newest message at the bottom.
+  Object? _message;
+  bool _saveFailed = false;
+
+  /// From opening a sheet until it is gone from the screen.
+  bool _hasSheet = false;
 
   bool _showCompleted = true;
 
@@ -59,15 +66,17 @@ class _ToDoListScreenState extends State<ToDoListScreen> {
     _lifecycle.dispose();
     _midnight?.cancel();
     _settle?.cancel();
+    _today.dispose();
     super.dispose();
   }
 
   void _checkDay() {
     final now = widget.now();
-    final today = dayOf(now);
-    if (today != _today) setState(() => _today = today);
+    setState(() => _today.value = dayOf(now));
     _midnight?.cancel();
-    _midnight = Timer(nextDay(today).difference(now), _checkDay);
+    // Not 24 hours after the last one: some days are shorter or longer.
+    final midnight = DateTime(now.year, now.month, now.day + 1);
+    _midnight = Timer(midnight.difference(now), _checkDay);
   }
 
   Future<void> _load() async {
@@ -96,39 +105,64 @@ class _ToDoListScreenState extends State<ToDoListScreen> {
       await widget.repository.save(items);
     } catch (_) {
       if (!mounted) return;
+      _saveFailed = true;
+      // Stays until it is saved: a sheet may be in front of it.
       _showMessage(
         'Your last change could not be saved.',
         action: SnackBarAction(
           label: 'Try again',
           onPressed: () => _update((items) => items),
         ),
+        persist: true,
       );
+      return;
+    }
+    if (!mounted || !_saveFailed) return;
+    _saveFailed = false;
+    // The error took the place of the message with Undo.
+    if (_deleted.isNotEmpty) {
+      _offerUndo();
+    } else {
+      ScaffoldMessenger.of(context).clearSnackBars();
     }
   }
 
+  /// Opens one sheet at a time. The second tap of a double tap on its button
+  /// lands on the page while the sheet still closes, and does nothing.
+  Future<void> _openSheet(Future<void> Function() show) async {
+    if (_hasSheet) return;
+    _hasSheet = true;
+    await show();
+    _hasSheet = false;
+  }
+
   void _addTasks() => unawaited(
-    TaskSheet.show(
-      context,
-      today: _today,
-      onSave: (title, due) {
-        final id = '${widget.now().microsecondsSinceEpoch}';
-        _update(
-          (items) => [...items, ToDoItem(id: id, title: title, due: due)],
-        );
-      },
+    _openSheet(
+      () => TaskSheet.show(
+        context,
+        today: _today,
+        onSave: (title, due) {
+          final id = '${widget.now().microsecondsSinceEpoch}';
+          _update(
+            (items) => [...items, ToDoItem(id: id, title: title, due: due)],
+          );
+        },
+      ),
     ),
   );
 
   void _openTask(ToDoItem item) => unawaited(
-    TaskSheet.show(
-      context,
-      today: _today,
-      item: item,
-      onSave: (title, due) => _replace(
-        item.id,
-        (current) => current.edited(title: title, due: due),
+    _openSheet(
+      () => TaskSheet.show(
+        context,
+        today: _today,
+        item: item,
+        onSave: (title, due) => _replace(
+          item.id,
+          (current) => current.edited(title: title, due: due),
+        ),
+        onDelete: () => _delete([item]),
       ),
-      onDelete: () => _delete([item]),
     ),
   );
 
@@ -157,19 +191,21 @@ class _ToDoListScreenState extends State<ToDoListScreen> {
       }
       return items;
     });
-    if (_deleted.isEmpty) return;
+    if (_deleted.isNotEmpty) _offerUndo();
+  }
 
+  void _offerUndo() {
     final message = _showMessage(
       _deleted.length == 1
           ? 'Task deleted'
           : '${_deleted.length} tasks deleted',
       action: SnackBarAction(label: 'Undo', onPressed: _putBack),
     );
-    _undoMessage = message;
     unawaited(
       message.closed.then((_) {
-        // A newer message still offers to bring back all of them.
-        if (identical(_undoMessage, message)) _deleted.clear();
+        // Not when a newer message took its place: another Undo brings back
+        // all of them, and after an error Undo is offered again.
+        if (identical(_message, message)) _deleted.clear();
       }),
     );
   }
@@ -189,16 +225,21 @@ class _ToDoListScreenState extends State<ToDoListScreen> {
   ScaffoldFeatureController<SnackBar, SnackBarClosedReason> _showMessage(
     String text, {
     required SnackBarAction action,
-  }) => (ScaffoldMessenger.of(context)..hideCurrentSnackBar()).showSnackBar(
-    SnackBar(
-      content: Text(text),
-      action: action,
-      duration: const Duration(seconds: 6),
-      // A message with an action stays open by default; keep that only
-      // for people who use assistive navigation.
-      persist: MediaQuery.accessibleNavigationOf(context),
-    ),
-  );
+    bool persist = false,
+  }) {
+    final message = (ScaffoldMessenger.of(context)..clearSnackBars())
+        .showSnackBar(
+          SnackBar(
+            content: Text(text),
+            action: action,
+            duration: const Duration(seconds: 6),
+            // People who use assistive navigation get all the time they need.
+            persist: persist || MediaQuery.accessibleNavigationOf(context),
+          ),
+        );
+    _message = message;
+    return message;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -256,13 +297,13 @@ class _ToDoListScreenState extends State<ToDoListScreen> {
     ];
     final groups = groupByDue(
       items.where((item) => !isShownAsDone(item)),
-      today: _today,
+      today: _today.value,
     );
     // Without any dates there is nothing to tell apart.
     final hasDates = groups.keys.any((group) => group != DueGroup.anytime);
 
     final rows = <Widget>[
-      _Progress(today: _today, items: items),
+      _Progress(today: _today.value, items: items),
       if (groups.isEmpty) const _AllDone(),
       for (final MapEntry(key: group, value: items) in groups.entries) ...[
         if (hasDates)
@@ -276,7 +317,11 @@ class _ToDoListScreenState extends State<ToDoListScreen> {
           count: completed.length,
           isOpen: _showCompleted,
           onToggle: () => setState(() => _showCompleted = !_showCompleted),
-          onClear: () => _delete(completed),
+          // One that was just unticked is still among them.
+          onClear: () => _delete([
+            for (final item in completed)
+              if (item.isCompleted) item,
+          ]),
         ),
         if (_showCompleted) ..._tiles(completed),
       ],
@@ -300,7 +345,7 @@ class _ToDoListScreenState extends State<ToDoListScreen> {
       TaskTile(
         key: ValueKey(item.id),
         item: item,
-        today: _today,
+        today: _today.value,
         isFirst: place == 0,
         isLast: place == items.length - 1,
         onToggle: () => _toggleTask(item),
