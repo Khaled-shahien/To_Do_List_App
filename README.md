@@ -1,68 +1,66 @@
 # To-Do List App
 
-To-Do List App is a compact Flutter task manager for creating, completing,
-editing and deleting daily tasks. Tasks are saved on the device. It demonstrates
-a small repository boundary, immutable task entities, responsive UI, and
-widget-level interaction testing.
+[![Flutter Quality Checks](https://github.com/Khaled-shahien/To_Do_List_App/actions/workflows/flutter-quality.yml/badge.svg)](https://github.com/Khaled-shahien/To_Do_List_App/actions/workflows/flutter-quality.yml)
+
+A small to-do list for one device, built with Flutter. Write a task down in seconds,
+give it a day if it has one, and see first what is late and what is for today. No
+account, no internet and no permissions.
 
 ## Screenshots
 
-Captured from the running app on Android.
+Captured from the release build on an Android emulator (1080 × 1920).
 
-| Empty list | New task | Task list |
-|:---:|:---:|:---:|
-| <img src="docs/screenshots/01-empty-list.png" width="200" alt="Empty to-do list"> | <img src="docs/screenshots/02-new-task.png" width="200" alt="Dialog for a new task"> | <img src="docs/screenshots/03-task-list.png" width="200" alt="Three tasks, one of them completed, with the progress bar"> |
-
-| Delete with undo | Dark theme |
-|:---:|:---:|
-| <img src="docs/screenshots/04-undo.png" width="200" alt="Message with an Undo button after deleting a task"> | <img src="docs/screenshots/05-dark-theme.png" width="200" alt="Task list in the dark theme"> |
+| Start | New task | List | Undo | Dark theme |
+|:---:|:---:|:---:|:---:|:---:|
+| <img src="docs/screenshots/01-start.png" width="180" alt="Empty list with a hint to write something down"> | <img src="docs/screenshots/02-new-task.png" width="180" alt="Sheet for a new task with the days to choose from"> | <img src="docs/screenshots/03-list.png" width="180" alt="Tasks in the groups Overdue, Today, Tomorrow and No date"> | <img src="docs/screenshots/04-undo.png" width="180" alt="Two deleted tasks can be brought back with Undo"> | <img src="docs/screenshots/05-dark-theme.png" width="180" alt="The list in the dark theme"> |
 
 ## Features
 
-- Add, complete, edit and delete tasks; blank titles are not accepted
-- Delete with the button or a swipe, and undo it from the message that follows
-- Tasks are saved on the device and restored on the next start
-- Progress line ("1 of 3 completed")
-- Empty, loading and error states. If the saved list cannot be read, the app says
-  so and does not overwrite it
-- Light and dark themes that follow the device, labels for screen readers, and
-  layouts that hold up in landscape and with large text
+- **Days.** A task can have a day: today, tomorrow or any other. The list has the groups
+  Overdue, Today, Tomorrow, Later and No date, and moves on at midnight by itself.
+- **Several tasks in a row.** The sheet stays open after each one and keeps the day. It
+  asks before it throws away something that was typed.
+- **A list that stays calm.** A ticked task is saved at once, but moves to Completed only
+  after a moment, so the next one does not slip away under the finger.
+- **Undo.** Tasks are deleted with a swipe, from the task, or all completed ones together.
+  One tap brings back everything that was deleted in a row.
+- Light and dark themes, a layout for tablets and landscape, text up to twice the size,
+  screen reader labels and actions, 48 dp targets and the Enter key on a keyboard
+
+There are no reminders on purpose: they need a permission, and a list that is opened
+every day does not need them.
+
+## Your tasks
+
+Tasks are saved on the device after every change and the app has no internet access.
+Android may include them in the backup of the phone to your own Google account. If the
+saved list cannot be read, the app says so and does not overwrite it.
 
 ## Tech stack
 
-- Flutter 3.50 with the `material_ui` package
-- `shared_preferences` to keep the task list on the device
-- `flutter_test` for unit and widget tests
-- GitHub Actions for formatting, analysis, and tests
+- Flutter with the `material_ui` package
+- `shared_preferences` to keep the list
+- `flutter_test`, and GitHub Actions for formatting, analysis, tests and an Android build
 
 ## Architecture
 
 ```text
 lib/
-├── core/
+├── core/                    theme and constants
 ├── features/todo/
-│   ├── data/repositories/
-│   ├── domain/entities/
-│   ├── domain/repositories/
-│   └── presentation/
-│       ├── screens/
-│       └── widgets/
+│   ├── data/                the list as JSON in shared_preferences
+│   ├── domain/              ToDoItem, the groups of days, the TodoRepository contract
+│   └── presentation/        the list screen, the task sheet and the task row
 └── main.dart
 ```
 
-The screen holds the list with `setState` and talks to `TodoRepository`, a
-contract with two methods, `load` and `save`. The data layer stores the list as
-one JSON value under the `todo_list` key. The repository is passed to `ToDoApp`,
-so tests replace it with a fake.
+One screen owns the state with `setState` and talks to `TodoRepository`, a contract with
+`load` and `save`. There is no state management package on purpose. Tests replace the
+repository and the clock.
 
-```mermaid
-flowchart LR
-    A[ToDoListScreen] -->|load / save| B[TodoRepository]
-    B --> C[TodoRepositoryImpl]
-    C --> D[(shared_preferences)]
-```
-
-There is no state management package on purpose: one screen owns all the state.
+The list is one JSON value under the `todo_list` key. Version 1.1 added an optional `due`
+day such as `2026-12-27`, so versions 1.0 and 1.1 can read each other's list. An entry that
+cannot be read is kept as it is, and a task whose day cannot be read has no date.
 
 ## Getting started
 
@@ -81,14 +79,15 @@ flutter analyze --no-pub
 flutter test --no-pub
 ```
 
-Eleven tests cover adding, completing, editing, deleting and undoing tasks, storage
-errors, restoring the list, and small or landscape screens. GitHub Actions repeats formatting,
-analysis, and tests on pull requests to `main`.
+88 tests cover adding, days, completing, editing, deleting and undo, storage errors and the
+list of version 1.0, and every page on five screens from a small phone with double text to
+a tablet, light and dark, with labels, target sizes and, where letters are large enough to
+measure, contrast.
 
 ## Project status
 
-The project intentionally has no account system, cloud sync, notifications, or
-store release. Tasks live only on the device: uninstalling the app removes them.
+Developed and tried on Android. The other platform folders come from the Flutter template
+and are not tested. There is no published APK, no account and no sync between devices.
 
 ## License
 
