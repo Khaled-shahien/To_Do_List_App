@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The surface of the app, so that its first frame follows without a flash. -->
+    <color name="launch_background">#F5F5FC</color>
+    <color name="launcher_background">#4F46E5</color>
+</resources>
