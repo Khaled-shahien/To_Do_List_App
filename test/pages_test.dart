@@ -35,7 +35,15 @@ void main() {
 
   final pages = <String, (List<ToDoItem>, Future<void> Function(App app))>{
     'no tasks': (const [], (app) async {}),
-    'list': (tasks, (app) async {}),
+    'list': (
+      tasks,
+      (app) async {
+        expect(
+          app.tester.getTopLeft(find.text('To-Do List')).dx,
+          app.tester.getTopLeft(find.text('Overdue')).dx,
+        );
+      },
+    ),
     'end of the list': (
       tasks,
       (app) async {

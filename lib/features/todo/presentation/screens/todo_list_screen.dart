@@ -244,8 +244,16 @@ class _ToDoListScreenState extends State<ToDoListScreen> {
   @override
   Widget build(BuildContext context) {
     final items = _items;
+    // The title stands above the list, also where that is in the middle.
+    final beside =
+        MediaQuery.sizeOf(context).width -
+        MediaQuery.paddingOf(context).horizontal -
+        AppConstants.maxContentWidth;
     return Scaffold(
-      appBar: AppBar(title: const Text(AppConstants.appName)),
+      appBar: AppBar(
+        titleSpacing: 20 + max(0, beside / 2),
+        title: const Text(AppConstants.appName),
+      ),
       body: SafeArea(
         bottom: false,
         child: Center(
