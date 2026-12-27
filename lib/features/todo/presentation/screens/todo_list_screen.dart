@@ -1,17 +1,25 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:to_do_list_app/core/constants/app_constants.dart';
+import 'package:to_do_list_app/features/todo/domain/due_group.dart';
 import 'package:to_do_list_app/features/todo/domain/entities/todo_item.dart';
 import 'package:to_do_list_app/features/todo/domain/repositories/todo_repository.dart';
-import 'package:to_do_list_app/features/todo/presentation/widgets/task_card.dart';
-import 'package:to_do_list_app/features/todo/presentation/widgets/task_dialog.dart';
+import 'package:to_do_list_app/features/todo/presentation/widgets/status_message.dart';
+import 'package:to_do_list_app/features/todo/presentation/widgets/task_sheet.dart';
+import 'package:to_do_list_app/features/todo/presentation/widgets/task_tile.dart';
 
 class ToDoListScreen extends StatefulWidget {
-  const ToDoListScreen({super.key, required this.repository});
+  const ToDoListScreen({
+    super.key,
+    required this.repository,
+    this.now = DateTime.now,
+  });
 
   final TodoRepository repository;
+  final DateTime Function() now;
 
   @override
   State<ToDoListScreen> createState() => _ToDoListScreenState();
@@ -23,10 +31,52 @@ class _ToDoListScreenState extends State<ToDoListScreen> {
   bool _loadFailed = false;
   Future<void> _lastSave = Future.value();
 
+  /// Also moves on in a sheet that is open.
+  late final _today = ValueNotifier(dayOf(widget.now()));
+  late final AppLifecycleListener _lifecycle;
+  Timer? _midnight;
+
+  /// Tasks that were just ticked or unticked and have not moved yet.
+  final Set<String> _settling = {};
+  Timer? _settle;
+
+  /// What the message on screen can bring back, with the place it had.
+  final List<(int, ToDoItem)> _deleted = [];
+
+  /// The newest message at the bottom.
+  Object? _message;
+  bool _saveFailed = false;
+
+  /// From opening a sheet until it is gone from the screen.
+  bool _hasSheet = false;
+
+  bool _showCompleted = true;
+
   @override
   void initState() {
     super.initState();
+    // The clock of an app that is asleep stands still.
+    _lifecycle = AppLifecycleListener(onResume: _checkDay);
+    _checkDay();
     unawaited(_load());
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    _midnight?.cancel();
+    _settle?.cancel();
+    _today.dispose();
+    super.dispose();
+  }
+
+  void _checkDay() {
+    final now = widget.now();
+    setState(() => _today.value = dayOf(now));
+    _midnight?.cancel();
+    // Not 24 hours after the last one: some days are shorter or longer.
+    final midnight = DateTime(now.year, now.month, now.day + 1);
+    _midnight = Timer(midnight.difference(now), _checkDay);
   }
 
   Future<void> _load() async {
@@ -54,29 +104,75 @@ class _ToDoListScreenState extends State<ToDoListScreen> {
     try {
       await widget.repository.save(items);
     } catch (_) {
-      if (mounted) _showMessage('Your last change could not be saved.');
+      if (!mounted) return;
+      _saveFailed = true;
+      // Stays until it is saved: a sheet may be in front of it.
+      _showMessage(
+        'Your last change could not be saved.',
+        action: SnackBarAction(
+          label: 'Try again',
+          onPressed: () => _update((items) => items),
+        ),
+        persist: true,
+      );
+      return;
+    }
+    if (!mounted || !_saveFailed) return;
+    _saveFailed = false;
+    // The error took the place of the message with Undo.
+    if (_deleted.isNotEmpty) {
+      _offerUndo();
+    } else {
+      ScaffoldMessenger.of(context).clearSnackBars();
     }
   }
 
-  Future<void> _addTask() async {
-    final title = await showTaskDialog(context);
-    if (title == null || !mounted) return;
-    final id = DateTime.now().microsecondsSinceEpoch.toString();
-    _update((items) => [...items, ToDoItem(id: id, title: title)]);
+  /// Opens one sheet at a time. The second tap of a double tap on its button
+  /// lands on the page while the sheet still closes, and does nothing.
+  Future<void> _openSheet(Future<void> Function() show) async {
+    if (_hasSheet) return;
+    _hasSheet = true;
+    await show();
+    _hasSheet = false;
   }
 
-  Future<void> _editTask(ToDoItem item) async {
-    final title = await showTaskDialog(context, initialTitle: item.title);
-    if (title == null || !mounted) return;
-    _replace(item.id, (current) => current.copyWith(title: title));
-  }
+  void _addTasks() => unawaited(
+    _openSheet(
+      () => TaskSheet.show(
+        context,
+        today: _today,
+        onSave: (title, due) {
+          final id = '${widget.now().microsecondsSinceEpoch}';
+          _update(
+            (items) => [...items, ToDoItem(id: id, title: title, due: due)],
+          );
+        },
+      ),
+    ),
+  );
+
+  void _openTask(ToDoItem item) => unawaited(
+    _openSheet(
+      () => TaskSheet.show(
+        context,
+        today: _today,
+        item: item,
+        onSave: (title, due) => _replace(
+          item.id,
+          (current) => current.edited(title: title, due: due),
+        ),
+        onDelete: () => _delete([item]),
+      ),
+    ),
+  );
 
   void _toggleTask(ToDoItem item) {
     unawaited(HapticFeedback.selectionClick());
-    _replace(
-      item.id,
-      (current) => current.copyWith(isCompleted: !current.isCompleted),
-    );
+    // Ticked and unticked again: it never left.
+    if (!_settling.remove(item.id)) _settling.add(item.id);
+    _settle?.cancel();
+    _settle = Timer(AppConstants.settleTime, () => setState(_settling.clear));
+    _replace(item.id, (current) => current.toggled());
   }
 
   void _replace(String id, ToDoItem Function(ToDoItem current) change) {
@@ -87,50 +183,86 @@ class _ToDoListScreenState extends State<ToDoListScreen> {
     );
   }
 
-  void _deleteTask(ToDoItem item) {
-    final index = _items?.indexWhere((other) => other.id == item.id) ?? -1;
-    if (index < 0) return;
-    _update((items) => items..removeAt(index));
-    _showMessage(
-      'Task deleted',
-      action: SnackBarAction(
-        label: 'Undo',
-        onPressed: () {
-          if (!mounted) return;
-          _update((items) => items..insert(index.clamp(0, items.length), item));
-        },
-      ),
+  void _delete(List<ToDoItem> gone) {
+    final ids = {for (final item in gone) item.id};
+    _update((items) {
+      for (var i = items.length - 1; i >= 0; i--) {
+        if (ids.contains(items[i].id)) _deleted.add((i, items.removeAt(i)));
+      }
+      return items;
+    });
+    if (_deleted.isNotEmpty) _offerUndo();
+  }
+
+  void _offerUndo() {
+    final message = _showMessage(
+      _deleted.length == 1
+          ? 'Task deleted'
+          : '${_deleted.length} tasks deleted',
+      action: SnackBarAction(label: 'Undo', onPressed: _putBack),
+    );
+    unawaited(
+      message.closed.then((_) {
+        // Not when a newer message took its place: another Undo brings back
+        // all of them, and after an error Undo is offered again.
+        if (identical(_message, message)) _deleted.clear();
+      }),
     );
   }
 
-  void _showMessage(String text, {SnackBarAction? action}) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(text),
-          action: action,
-          behavior: SnackBarBehavior.floating,
-          // A message with an action stays open by default; keep that only
-          // for people who use assistive navigation.
-          persist: MediaQuery.accessibleNavigationOf(context),
-        ),
-      );
+  void _putBack() {
+    if (!mounted) return;
+    final deleted = _deleted.reversed.toList();
+    _deleted.clear();
+    _update((items) {
+      for (final (place, item) in deleted) {
+        items.insert(min(place, items.length), item);
+      }
+      return items;
+    });
+  }
+
+  ScaffoldFeatureController<SnackBar, SnackBarClosedReason> _showMessage(
+    String text, {
+    required SnackBarAction action,
+    bool persist = false,
+  }) {
+    final message = (ScaffoldMessenger.of(context)..clearSnackBars())
+        .showSnackBar(
+          SnackBar(
+            content: Text(text),
+            action: action,
+            duration: const Duration(seconds: 6),
+            // People who use assistive navigation get all the time they need.
+            persist: persist || MediaQuery.accessibleNavigationOf(context),
+          ),
+        );
+    _message = message;
+    return message;
   }
 
   @override
   Widget build(BuildContext context) {
     final items = _items;
+    // The title stands above the list, also where that is in the middle.
+    final beside =
+        MediaQuery.sizeOf(context).width -
+        MediaQuery.paddingOf(context).horizontal -
+        AppConstants.maxContentWidth;
     return Scaffold(
-      appBar: AppBar(title: const Text(AppConstants.appName)),
+      appBar: AppBar(
+        titleSpacing: 20 + max(0, beside / 2),
+        title: const Text(AppConstants.appName),
+      ),
       body: SafeArea(
+        bottom: false,
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(
               maxWidth: AppConstants.maxContentWidth,
             ),
             child: switch (items) {
-              _ when _loadFailed => _StatusMessage(
+              _ when _loadFailed => StatusMessage(
                 icon: Icons.error_outline,
                 title: 'Your tasks could not be opened',
                 message: 'They are still on this device. Please try again.',
@@ -141,12 +273,14 @@ class _ToDoListScreenState extends State<ToDoListScreen> {
                   semanticsLabel: 'Loading tasks',
                 ),
               ),
-              [] => const _StatusMessage(
-                icon: Icons.checklist_outlined,
-                title: 'No tasks yet!',
-                message: 'Add a task using the button below',
+              [] => const StatusMessage(
+                icon: Icons.checklist_rounded,
+                title: 'Nothing to do yet',
+                message:
+                    'Write down what is on your mind. '
+                    'Give it a day if it has one.',
               ),
-              _ => _buildList(items),
+              _ => _list(items),
             },
           ),
         ),
@@ -154,51 +288,103 @@ class _ToDoListScreenState extends State<ToDoListScreen> {
       floatingActionButton: items == null || _loadFailed
           ? null
           : FloatingActionButton.extended(
-              onPressed: _addTask,
+              onPressed: _addTasks,
               icon: const Icon(Icons.add),
-              label: const Text('Add Task'),
+              label: const Text('Add task'),
             ),
     );
   }
 
-  Widget _buildList(List<ToDoItem> items) {
-    return ListView.separated(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
-      itemCount: items.length + 1,
-      separatorBuilder: (_, _) => const SizedBox(height: 8),
-      itemBuilder: (context, index) {
-        if (index == 0) return _Progress(items: items);
-        final item = items[index - 1];
-        return TaskCard(
-          key: ValueKey(item.id),
-          item: item,
-          onToggle: () => _toggleTask(item),
-          onEdit: () => _editTask(item),
-          onDelete: () => _deleteTask(item),
-        );
-      },
+  Widget _list(List<ToDoItem> items) {
+    // A task that was just ticked is still where it was.
+    bool isShownAsDone(ToDoItem item) =>
+        item.isCompleted != _settling.contains(item.id);
+    final completed = [
+      for (final item in items)
+        if (isShownAsDone(item)) item,
+    ];
+    final groups = groupByDue(
+      items.where((item) => !isShownAsDone(item)),
+      today: _today.value,
+    );
+    // Without any dates there is nothing to tell apart.
+    final hasDates = groups.keys.any((group) => group != DueGroup.anytime);
+
+    final rows = <Widget>[
+      _Progress(today: _today.value, items: items),
+      if (groups.isEmpty) const _AllDone(),
+      for (final MapEntry(key: group, value: items) in groups.entries) ...[
+        if (hasDates)
+          _GroupTitle(group.title, isLate: group == DueGroup.overdue)
+        else
+          const SizedBox(height: 12),
+        ..._tiles(items),
+      ],
+      if (completed.isNotEmpty) ...[
+        _CompletedTitle(
+          count: completed.length,
+          isOpen: _showCompleted,
+          onToggle: () => setState(() => _showCompleted = !_showCompleted),
+          // One that was just unticked is still among them.
+          onClear: () => _delete([
+            for (final item in completed)
+              if (item.isCompleted) item,
+          ]),
+        ),
+        if (_showCompleted) ..._tiles(completed),
+      ],
+    ];
+
+    return ListView.builder(
+      // The last task can be scrolled clear of the button.
+      padding: EdgeInsets.fromLTRB(
+        16,
+        0,
+        16,
+        96 + MediaQuery.paddingOf(context).bottom,
+      ),
+      itemCount: rows.length,
+      itemBuilder: (_, index) => rows[index],
     );
   }
+
+  Iterable<Widget> _tiles(List<ToDoItem> items) => [
+    for (final (place, item) in items.indexed)
+      TaskTile(
+        key: ValueKey(item.id),
+        item: item,
+        today: _today.value,
+        isFirst: place == 0,
+        isLast: place == items.length - 1,
+        onToggle: () => _toggleTask(item),
+        onOpen: () => _openTask(item),
+        onDelete: () => _delete([item]),
+      ),
+  ];
 }
 
 class _Progress extends StatelessWidget {
-  const _Progress({required this.items});
+  const _Progress({required this.today, required this.items});
 
+  final DateTime today;
   final List<ToDoItem> items;
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     final done = items.where((item) => item.isCompleted).length;
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
+      padding: const EdgeInsets.fromLTRB(4, 0, 4, 4),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        spacing: 8,
         children: [
           Text(
-            '$done of ${items.length} completed',
-            style: Theme.of(context).textTheme.bodyMedium,
+            MaterialLocalizations.of(context).formatFullDate(today),
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
           ),
+          const SizedBox(height: 12),
           ExcludeSemantics(
             child: LinearProgressIndicator(
               value: done / items.length,
@@ -206,58 +392,104 @@ class _Progress extends StatelessWidget {
               borderRadius: BorderRadius.circular(3),
             ),
           ),
+          const SizedBox(height: 8),
+          Text(
+            '$done of ${items.length} completed',
+            style: theme.textTheme.bodyMedium,
+          ),
         ],
       ),
     );
   }
 }
 
-class _StatusMessage extends StatelessWidget {
-  const _StatusMessage({
-    required this.icon,
-    required this.title,
-    required this.message,
-    this.onRetry,
-  });
+class _GroupTitle extends StatelessWidget {
+  const _GroupTitle(this.text, {required this.isLate});
 
-  final IconData icon;
-  final String title;
-  final String message;
-  final VoidCallback? onRetry;
+  final String text;
+  final bool isLate;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Center(
-      // Scrolls instead of overflowing in landscape or with large text.
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(24, 24, 24, 96),
-        child: Column(
-          children: [
-            Icon(
-              icon,
-              size: 100,
-              color: theme.colorScheme.primary.withValues(alpha: 0.3),
-            ),
-            const SizedBox(height: 24),
-            Text(
-              title,
-              textAlign: TextAlign.center,
-              style: theme.textTheme.headlineMedium,
-            ),
-            const SizedBox(height: 12),
-            Text(
-              message,
-              textAlign: TextAlign.center,
-              style: theme.textTheme.bodyMedium,
-            ),
-            if (onRetry != null) ...[
-              const SizedBox(height: 24),
-              FilledButton(onPressed: onRetry, child: const Text('Try again')),
-            ],
-          ],
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 20, 4, 8),
+      child: Semantics(
+        header: true,
+        child: Text(
+          text,
+          style: theme.textTheme.titleMedium?.copyWith(
+            color: isLate ? theme.colorScheme.error : null,
+          ),
         ),
       ),
     );
   }
+}
+
+class _AllDone extends StatelessWidget {
+  const _AllDone();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 24, 4, 8),
+      child: Row(
+        children: [
+          Icon(Icons.celebration_outlined, color: theme.colorScheme.primary),
+          const SizedBox(width: 12),
+          Expanded(child: Text('All done', style: theme.textTheme.titleMedium)),
+        ],
+      ),
+    );
+  }
+}
+
+class _CompletedTitle extends StatelessWidget {
+  const _CompletedTitle({
+    required this.count,
+    required this.isOpen,
+    required this.onToggle,
+    required this.onClear,
+  });
+
+  final int count;
+  final bool isOpen;
+  final VoidCallback onToggle;
+  final VoidCallback onClear;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 16, bottom: 4),
+    child: Row(
+      children: [
+        Expanded(
+          child: Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: MergeSemantics(
+              child: Semantics(
+                expanded: isOpen,
+                child: TextButton.icon(
+                  style: TextButton.styleFrom(
+                    foregroundColor: Theme.of(context).colorScheme.onSurface,
+                    textStyle: Theme.of(context).textTheme.titleMedium,
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                  ),
+                  onPressed: onToggle,
+                  iconAlignment: IconAlignment.end,
+                  icon: Icon(isOpen ? Icons.expand_less : Icons.expand_more),
+                  label: Text('Completed ($count)'),
+                ),
+              ),
+            ),
+          ),
+        ),
+        TextButton(
+          onPressed: onClear,
+          child: const Text('Clear', semanticsLabel: 'Delete completed tasks'),
+        ),
+      ],
+    ),
+  );
 }

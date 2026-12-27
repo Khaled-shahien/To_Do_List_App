@@ -6,23 +6,25 @@ import 'package:to_do_list_app/features/todo/domain/repositories/todo_repository
 import 'package:to_do_list_app/features/todo/presentation/screens/todo_list_screen.dart';
 
 class ToDoApp extends StatelessWidget {
-  const ToDoApp({super.key, this.repository = const TodoRepositoryImpl()});
+  const ToDoApp({
+    super.key,
+    this.repository = const TodoRepositoryImpl(),
+    this.now = DateTime.now,
+  });
 
   final TodoRepository repository;
 
+  /// Replaced in tests to choose the day.
+  final DateTime Function() now;
+
   @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      debugShowCheckedModeBanner: false,
-      title: AppConstants.appName,
-      theme: AppTheme.lightTheme,
-      darkTheme: AppTheme.darkTheme,
-      themeMode: ThemeMode.system,
-      home: ToDoListScreen(repository: repository),
-    );
-  }
+  Widget build(BuildContext context) => MaterialApp(
+    debugShowCheckedModeBanner: false,
+    title: AppConstants.appName,
+    theme: AppTheme.light,
+    darkTheme: AppTheme.dark,
+    home: ToDoListScreen(repository: repository, now: now),
+  );
 }
 
-void main() {
-  runApp(const ToDoApp());
-}
+void main() => runApp(const ToDoApp());
