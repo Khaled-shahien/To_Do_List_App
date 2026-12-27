@@ -396,7 +396,9 @@ void main() {
             .widgetList<TaskTile>(find.byType(TaskTile))
             .firstWhere((tile) => tile.item == item)
             .onDelete();
-        await tester.pump(const Duration(milliseconds: 60));
+        // Long enough for the message to be on its way in or out.
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
       }
       await tester.pumpAndSettle();
       expect(find.text('3 tasks deleted'), findsOneWidget);
@@ -447,6 +449,18 @@ void main() {
       await app.tap(find.text('Try again'));
       expect(app.repository.items.single.isCompleted, isTrue);
       expect(find.byType(SnackBar), findsNothing);
+    });
+
+    testWidgets('the error is gone once a later change is saved', (
+      tester,
+    ) async {
+      final app = await App.open(tester, items: [_milk, _read]);
+      app.repository.failSave = true;
+      await app.tick('Buy milk');
+      app.repository.failSave = false;
+      await app.tick('Read a book');
+      expect(find.byType(SnackBar), findsNothing);
+      expect(app.repository.items.every((item) => item.isCompleted), isTrue);
     });
 
     testWidgets('the error waits behind an open sheet', (tester) async {
